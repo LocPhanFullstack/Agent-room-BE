@@ -19,29 +19,44 @@ function safeParseJson(text) {
   return JSON.parse(cleaned);
 }
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function callGeminiJson(prompt, systemInstruction, { apiKey, model }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemInstruction }] },
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.5,
-        responseMimeType: 'application/json',
-      },
-    }),
+  const payload = JSON.stringify({
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0.5,
+      responseMimeType: 'application/json',
+    },
   });
 
-  if (!res.ok) {
-    throw new Error(`Gemini API ${res.status}: ${await res.text()}`);
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      return safeParseJson(data?.candidates?.[0]?.content?.parts?.[0]?.text);
+    }
+
+    const errText = await res.text();
+    lastErr = new Error(`Gemini API ${res.status}: ${errText}`);
+    if ((res.status === 503 || res.status === 429) && attempt < 2) {
+      await wait(900 * (attempt + 1));
+      continue;
+    }
+    throw lastErr;
   }
-  const data = await res.json();
-  return safeParseJson(data?.candidates?.[0]?.content?.parts?.[0]?.text);
+  throw lastErr;
 }
 
 async function callOpenAICompatibleJson(prompt, systemInstruction, { apiKey, model, baseUrl }) {
